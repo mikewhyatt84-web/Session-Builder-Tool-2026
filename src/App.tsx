@@ -3,8 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useRef, useCallback } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
+import React, { useState, useRef, useCallback, useEffect } from 'react';
+import { motion, AnimatePresence, useMotionValue } from 'motion/react';
 import { 
   Save, 
   RotateCcw, 
@@ -130,6 +130,16 @@ const DraggableMarker = ({
   const [isRotating, setIsRotating] = useState(false);
   const controlsRef = useRef<HTMLDivElement>(null);
 
+  // Use MotionValues for high-performance dragging and to prevent "lag" on re-renders
+  const x = useMotionValue(marker.x);
+  const y = useMotionValue(marker.y);
+
+  // Sync MotionValues when marker state changes (e.g., via Undo/Redo)
+  useEffect(() => {
+    x.set(marker.x);
+    y.set(marker.y);
+  }, [marker.x, marker.y, x, y]);
+
   const handleRotate = (direction: 'left' | 'right') => {
     const step = 15; // Smaller steps for finer control
     const delta = direction === 'right' ? step : -step;
@@ -239,7 +249,7 @@ const DraggableMarker = ({
         );
       case 'arrow':
         return (
-          <div style={{ ...commonStyle, width: w, height: h }} className="relative flex items-center opacity-60">
+          <div style={{ ...commonStyle, width: w, height: h }} className="relative flex items-center opacity-60 pointer-events-none">
             <div style={{ backgroundColor: color }} className="flex-1 h-full rounded-full" />
             <div 
               style={{ 
@@ -290,16 +300,14 @@ const DraggableMarker = ({
     <motion.div
       drag={!isRotating}
       dragMomentum={false}
-      onDragEnd={(_, info) => {
+      onDragEnd={() => {
         onUpdate(marker.id, { 
-          x: marker.x + info.offset.x, 
-          y: marker.y + info.offset.y 
+          x: x.get(), 
+          y: y.get() 
         });
       }}
       initial={false}
       animate={{ 
-        x: marker.x, 
-        y: marker.y,
         rotate: marker.rotation 
       }}
       transition={{ type: 'spring', damping: 25, stiffness: 200 }}
@@ -307,6 +315,8 @@ const DraggableMarker = ({
         position: 'absolute',
         left: 0,
         top: 0,
+        x,
+        y,
         zIndex: marker.type === 'ball' ? 20 : 10,
         transformOrigin: 'center center'
       }}
@@ -383,7 +393,7 @@ const DraggableMarker = ({
           <RotateCw size={14} />
         </button>
         
-        {marker.type === 'illustration' && (
+        {marker.type === 'illustration' && marker.illustrationType !== 'text' && marker.illustrationType !== 'arrow' && (
           <>
             <div className="w-px h-4 bg-white/10 self-center mx-1" />
             <button 
@@ -434,25 +444,36 @@ const DraggableMarker = ({
           drag
           dragMomentum={false}
           onDragStart={() => setIsRotating(true)}
-          onDragEnd={() => setIsRotating(false)}
-          onDrag={(_, info) => {
+          onDragEnd={(_, info) => {
+            setIsRotating(false);
+            // Update state only on drag end to prevent lag during resizing
             if (marker.type === 'player') {
-              const newSize = Math.max(24, (marker.width || 48) + info.delta.x);
+              const newSize = Math.max(24, (marker.width || 48) + info.offset.x);
               onUpdate(marker.id, { width: newSize });
             } else if (marker.type === 'illustration') {
-              const newWidth = Math.max(20, (marker.width || 100) + info.delta.x);
-              const updates: Partial<MarkerData> = { width: newWidth };
-              if (marker.illustrationType === 'rect' || marker.illustrationType === 'text') {
-                updates.height = Math.max(20, (marker.height || 80) + info.delta.y);
+              if (marker.illustrationType === 'arrow') {
+                const currentWidth = marker.width || 100;
+                const newWidth = Math.max(40, currentWidth + info.offset.x);
+                const rotationDelta = info.offset.y * 0.5; // Scaled down for better control
+                const newRotation = (marker.rotation + rotationDelta + 360) % 360;
+                onUpdate(marker.id, { width: newWidth, rotation: newRotation });
+              } else {
+                const newWidth = Math.max(20, (marker.width || 100) + info.offset.x);
+                const updates: Partial<MarkerData> = { width: newWidth };
+                if (marker.illustrationType === 'rect' || marker.illustrationType === 'text') {
+                  updates.height = Math.max(20, (marker.height || 80) + info.offset.y);
+                }
+                onUpdate(marker.id, updates);
               }
-              onUpdate(marker.id, updates);
             } else if (marker.equipmentType === 'goal') {
-              const newWidth = Math.max(40, (marker.width || 96) + info.delta.x);
-              const newHeight = Math.max(20, (marker.height || 48) + info.delta.y);
+              const newWidth = Math.max(40, (marker.width || 96) + info.offset.x);
+              const newHeight = Math.max(20, (marker.height || 48) + info.offset.y);
               onUpdate(marker.id, { width: newWidth, height: newHeight });
             }
           }}
-          className="absolute -bottom-2 -right-2 w-4 h-4 bg-white/20 hover:bg-white/40 border border-white/40 rounded-sm cursor-nwse-resize opacity-0 group-hover:opacity-100 transition-opacity z-50 flex items-center justify-center"
+          className={`absolute w-4 h-4 bg-white/20 hover:bg-white/40 border border-white/40 rounded-sm opacity-0 group-hover:opacity-100 transition-opacity z-50 flex items-center justify-center ${
+            marker.illustrationType === 'arrow' ? '-right-6 top-1/2 -translate-y-1/2 cursor-crosshair' : '-bottom-2 -right-2 cursor-nwse-resize'
+          }`}
         >
           <div className="w-1 h-1 bg-white/60 rounded-full" />
         </motion.div>
